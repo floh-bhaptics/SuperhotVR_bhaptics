@@ -230,77 +230,50 @@ namespace SuperhotVR_bhaptics
 
         #region Punching
 
-        // Looks for enemy body parts along the punch; __result are the ones that were hit.
-        [HarmonyPatch(typeof(VRPunch), "SampleObjectsInRange")]
-        public class bhaptics_PunchSample
-        {
-            [HarmonyPostfix]
-            public static void Postfix(VRPunch __instance, Vector3 start, Vector3 end, float radius, float magnitude, Il2CppSystem.Collections.Generic.Dictionary<IBodyPart, Collider> __result)
-            {
-                if (__instance == null) return;
-                if (AnalysisLogging)
-                {
-                    int count = __result == null ? -1 : __result.Count;
-                    Hand h = Hand.None;
-                    try { h = HandOf(__instance._controller); } catch { }
-                    // calls that found body parts are always logged, empty ones at most 4x per second per hand
-                    if (count > 0 || !AnalysisThrottled("sample" + h, 0.25f))
-                    {
-                        float minSpeed = 0f, killSpeed = 0f, angle = 0f, ownRadius = 0f;
-                        try { minSpeed = __instance._minSpeed; killSpeed = __instance._requiredSpeedForKill; angle = __instance._acceptableHitAngle; ownRadius = __instance._radius; } catch { }
-                        Analysis($"Punch sample {h} hand: {count} parts, magnitude {magnitude:0.000}, radius {radius:0.000}, "
-                            + $"start-end distance {(end - start).magnitude:0.000} | _minSpeed {minSpeed:0.000}, _requiredSpeedForKill {killSpeed:0.000}, "
-                            + $"_acceptableHitAngle {angle:0.0}, _radius {ownRadius:0.000}");
-                    }
-                }
-                if (__result == null || __result.Count == 0) return;
-                // a slow hand touching an enemy isn't a punch
-                if (magnitude < __instance._minSpeed) { Analysis("-> no Hit: magnitude below _minSpeed"); return; }
-                Hand hand = HandOf(__instance._controller);
-                if (hand == Hand.None) { Analysis("-> no Hit: hand unknown"); return; }
-                // may run every frame - don't restart the pattern while it is still playing
-                if (tactsuitVr.IsPlaying(hand == Hand.Left ? "Hit_L" : "Hit_R")) { Analysis("-> no Hit: still playing"); return; }
-                Debug($"Punch with {hand} hand (magnitude {magnitude:0.0}, min speed {__instance._minSpeed:0.0}, {__result.Count} parts)");
-                PlayHand("Hit", hand);
-            }
-        }
+        // SampleObjectsInRange isn't used by the game anymore. A punch shows up as an enemy kill without a
+        // bullet or a thrown gun, shortly after the game switched on the punch trail of the punching hand.
+        private const float PunchTrailWindow = 0.4f;
+        private static readonly float[] lastTrailOn = new float[3] { -100f, -100f, -100f };
 
-        // Analysis only: other candidates for detecting a punch
-
-        // The punch trail is switched on when the hand is fast enough to punch
         [HarmonyPatch(typeof(VRPunch), "UpdateTrail")]
         public class bhaptics_PunchTrail
         {
             [HarmonyPrefix]
             public static void Prefix(VRPunch __instance, bool toggle)
             {
-                if (!AnalysisLogging || __instance == null) return;
+                if (!toggle || __instance == null) return;
                 Hand h = Hand.None;
                 try { h = HandOf(__instance._controller); } catch { }
-                if (AnalysisThrottled($"trail{h}{toggle}", 0.25f)) return;
-                Analysis($"Punch trail {(toggle ? "ON" : "off")} on {h} hand");
+                if (h == Hand.None) return;
+                lastTrailOn[(int)h] = Time.realtimeSinceStartup;
+                if (!AnalysisThrottled("trail" + h, 0.25f)) Analysis($"Punch trail ON on {h} hand");
             }
         }
 
-        [HarmonyPatch(typeof(VRHandController), "ApplyHit")]
-        public class bhaptics_ApplyHit
+        // The punching hand: trail switched on recently, and if both are, the one closer to the hit body part
+        private static Hand PunchingHand(Collider col, out string details)
         {
-            [HarmonyPostfix]
-            public static void Postfix(VRHandController __instance)
+            float now = Time.realtimeSinceStartup;
+            Hand best = Hand.None;
+            float bestDistance = float.MaxValue;
+            details = "";
+            try
             {
-                Analysis($"VRHandController.ApplyHit on {HandOf(__instance)} hand");
+                var hands = VRHandController.all;
+                for (int i = 0; hands != null && i < hands.Count; i++)
+                {
+                    var hand = hands[i];
+                    if (hand == null) continue;
+                    Hand h = HandOf(hand);
+                    float sinceTrail = now - lastTrailOn[(int)h];
+                    float distance = col == null ? 0f : (hand.transform.position - col.transform.position).magnitude;
+                    details += $" {h}: trail {sinceTrail:0.000}s ago, {distance:0.00}m away;";
+                    if (sinceTrail > PunchTrailWindow) continue;
+                    if (distance < bestDistance) { best = h; bestDistance = distance; }
+                }
             }
-        }
-
-        // Enemy killed: bullet == null should mean punch, throw or melee
-        [HarmonyPatch(typeof(PejAiController), "Kill")]
-        public class bhaptics_EnemyKill
-        {
-            [HarmonyPostfix]
-            public static void Postfix(PejAiController __instance, Bullet bullet)
-            {
-                Analysis($"Enemy killed ({(__instance == null ? "?" : __instance.name)}), by bullet: {bullet != null}");
-            }
+            catch (Exception e) { details += " error: " + e.Message; }
+            return best;
         }
 
         [HarmonyPatch(typeof(PejAiBody), "Kill")]
@@ -309,7 +282,17 @@ namespace SuperhotVR_bhaptics
             [HarmonyPostfix]
             public static void Postfix(Collider col, Bullet bullet, bool isHead, GunPickup gunpickup)
             {
-                Analysis($"Enemy body killed: collider {(col == null ? "none" : col.name)}, bullet {bullet != null}, head {isHead}, thrown gun {gunpickup != null}");
+                string part = col == null ? "none" : col.name;
+                if (bullet != null || gunpickup != null)
+                {
+                    Analysis($"Enemy killed ({part}) by {(bullet != null ? "bullet" : "thrown gun")} - no punch");
+                    return;
+                }
+                Hand hand = PunchingHand(col, out string details);
+                Analysis($"Enemy killed ({part}) without bullet -> punch with {hand} hand |{details}");
+                if (hand == Hand.None) return;
+                Debug($"Punch with {hand} hand ({part})");
+                PlayHand("Hit", hand);
             }
         }
 
