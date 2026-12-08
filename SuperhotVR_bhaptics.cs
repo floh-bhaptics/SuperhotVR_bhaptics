@@ -37,7 +37,7 @@ namespace SuperhotVR_bhaptics
 
         // Analysis mode for testing: forces event logging on and logs punch/kill details.
         // Set to false for the release build.
-        public const bool AnalysisLogging = true;
+        public const bool AnalysisLogging = false;
 
         public override void OnInitializeMelon()
         {
@@ -286,6 +286,12 @@ namespace SuperhotVR_bhaptics
                 if (bullet != null || gunpickup != null)
                 {
                     Analysis($"Enemy killed ({part}) by {(bullet != null ? "bullet" : "thrown gun")} - no punch");
+                    return;
+                }
+                // kills without a hit body part come from thrown objects (seen right after grabbing something)
+                if (col == null)
+                {
+                    Analysis("Enemy killed without bullet and without body part - thrown object, no punch");
                     return;
                 }
                 Hand hand = PunchingHand(col, out string details);
