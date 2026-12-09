@@ -25,7 +25,7 @@ namespace SuperhotVR_bhaptics
 {
     public class SuperhotVR_bhaptics : MelonMod
     {
-        public const string ModVersion = "2.0.0";
+        public const string ModVersion = "1.1.0";
 
         public static TactsuitVR tactsuitVr;
 
