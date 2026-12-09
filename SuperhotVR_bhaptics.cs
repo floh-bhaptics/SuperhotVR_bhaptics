@@ -226,6 +226,31 @@ namespace SuperhotVR_bhaptics
             }
         }
 
+        // Release speed (m/s) from which letting go of an item counts as a throw.
+        // The game's own VRHandController.minLinearVelocity is used if that is higher.
+        private const float ThrowVelocity = 1.5f;
+
+        [HarmonyPatch(typeof(VRHandController), "DropItem")]
+        public class bhaptics_DropItem
+        {
+            [HarmonyPrefix]
+            public static void Prefix(VRHandController __instance, float linearVelocity, float angularVelocity)
+            {
+                // nothing in the hand: nothing thrown
+                if (__instance == null || __instance.CurrentPickup == null) return;
+                Hand hand = HandOf(__instance);
+                float threshold = ThrowVelocity;
+                try { threshold = Math.Max(ThrowVelocity, __instance.minLinearVelocity); } catch { }
+                if (Math.Abs(linearVelocity) < threshold)
+                {
+                    Debug($"Dropped item with {hand} hand (velocity {linearVelocity:0.00}, angular {angularVelocity:0.00}, throw from {threshold:0.00})");
+                    return;
+                }
+                Debug($"Throw with {hand} hand (velocity {linearVelocity:0.00}, angular {angularVelocity:0.00}, throw from {threshold:0.00})");
+                tactsuitVr.PlaybackHaptics(hand == Hand.Left ? "Throw_L" : "Throw_R");
+            }
+        }
+
         #endregion
 
         #region Punching
